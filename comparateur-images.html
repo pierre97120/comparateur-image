@@ -339,7 +339,8 @@ function buildStrip(side) {
     fig.addEventListener("click", () => selectImage(side, i));
     strip.appendChild(fig);
   });
-  els["dir" + side].textContent = (f.name || "Aucun dossier") + (f.writable ? "" : "  (lecture seule)");
+  const canWrite = f.handles.length > 0 && f.writable;
+  els["dir" + side].textContent = (f.name || "Aucun dossier") + (canWrite ? "" : "  (lecture seule)");
   els["cnt" + side].textContent = `${f.files.length} image${f.files.length > 1 ? "s" : ""}`;
 }
 
@@ -424,25 +425,47 @@ function zoomStep(factor) {
 
 async function pickFolder(side) {
   if (window.showDirectoryPicker) {
+    let dir = null;
     try {
-      const dir = await window.showDirectoryPicker({ mode: "readwrite" });
-      const entries = [];
-      await collectHandles(dir, entries, 0);
-      const files = [];
-      const handles = [], parents = [];
-      for (const e of entries) {
-        try {
-          files.push(await e.handle.getFile());
-          handles.push(e.handle);
-          parents.push(e.parent);
-        } catch (err) { /* fichier illisible : ignoré */ }
-      }
-      loadFolder(side, files, handles, parents, dir.name, true);
-      return;
+      dir = await window.showDirectoryPicker({ mode: "readwrite" });
     } catch (err) {
       if (err && err.name === "AbortError") return; // annulé par l'utilisateur
-      // sinon : retomber sur le sélecteur classique
+      alert("Le sélecteur de dossiers a échoué : " + (err && err.message ? err.message : err) +
+        "\nLe dossier va s'ouvrir en lecture seule (suppression disque impossible).");
     }
+    if (dir) {
+      try {
+        const entries = [];
+        await collectHandles(dir, entries, 0);
+        const files = [];
+        const handles = [], parents = [];
+        for (const e of entries) {
+          try {
+            files.push(await e.handle.getFile());
+            handles.push(e.handle);
+            parents.push(e.parent);
+          } catch (err) { /* fichier illisible : ignoré */ }
+        }
+        // Vérifie (et demande si besoin) l'autorisation d'écriture tout de suite.
+        let writable = true;
+        try {
+          let perm = await dir.queryPermission({ mode: "readwrite" });
+          if (perm !== "granted") perm = await dir.requestPermission({ mode: "readwrite" });
+          writable = perm === "granted";
+        } catch (err) {
+          writable = false;
+        }
+        loadFolder(side, files, handles, parents, dir.name, writable);
+        return;
+      } catch (err) {
+        alert("Lecture du dossier impossible : " + (err && err.message ? err.message : err) +
+          "\nLe dossier va s'ouvrir via le sélecteur classique, en lecture seule.");
+      }
+    }
+  } else {
+    alert("Ce navigateur ne gère pas l'accès disque en écriture.\n" +
+      "Ouvrez ce fichier avec Microsoft Edge ou Google Chrome pour autoriser la suppression sur le disque.\n" +
+      "Le dossier va s'ouvrir en lecture seule.");
   }
   pickFolderLegacy(side);
 }
@@ -519,16 +542,19 @@ function askDelete(side) {
   pendingDelete = side;
   const file = f.files[f.sel];
   els.modalFile.textContent = `${file.name} — ${fmtDate(file.lastModified)} • ${fmtSize(file.size)}`;
-  if (!f.writable) {
+  const canDisk = f.handles.length === f.files.length && f.files.length > 0;
+  if (!canDisk) {
     els.mPerm.disabled = true;
     els.mTrash.disabled = true;
     els.modalWarn.textContent =
-      "Ce dossier a été ouvert sans autorisation d'écriture : seule la commande « Retirer de la liste » est disponible. " +
-      "Réouvrez le dossier avec le bouton 📁 pour autoriser la suppression sur le disque.";
+      "Ce dossier a été ouvert sans accès en écriture (ou avec un navigateur qui ne le gère pas) : " +
+      "seule la commande « Retirer de la liste » est disponible. " +
+      "Réouvrez le dossier avec le bouton 📁 dans Microsoft Edge ou Google Chrome pour autoriser la suppression.";
   } else {
     els.mPerm.disabled = false;
     els.mTrash.disabled = false;
     els.modalWarn.textContent =
+      "Si le navigateur demande l'autorisation « Modifier les fichiers », acceptez-la. " +
       "Astuce : préférez « _corbeille » — rien n'est perdu et vous pourrez vider le sous-dossier plus tard. " +
       "La suppression définitive ne passe PAS par la corbeille Windows.";
   }
