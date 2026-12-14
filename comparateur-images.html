@@ -34,8 +34,11 @@
     cursor: pointer;
   }
   button:hover { background: #4a4a4a; }
+  button:disabled { opacity: .4; cursor: default; }
   button.primary { background: #1f6feb; border-color: #1f6feb; }
   button.primary:hover { background: #388bfd; }
+  button.danger { border-color: #8b3626; color: #ffb3a7; }
+  button.danger:hover:not(:disabled) { background: #8b3626; color: #fff; }
   .spacer { flex: 1; }
   label.chk { display: flex; align-items: center; gap: 5px; font-size: 13px; cursor: pointer; user-select: none; }
   #zoomLabel { min-width: 46px; text-align: center; font-size: 13px; }
@@ -98,11 +101,12 @@
     background: #2b2b2b;
     border-top: 1px solid #111;
     font-size: 13px;
-    min-height: 28px;
+    min-height: 30px;
   }
   .fnamebar .fname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .fnamebar .meta { flex: none; display: flex; gap: 6px; color: #aaa; font-size: 12px; white-space: nowrap; }
   .fnamebar .meta .sep::before { content: "•"; color: #666; }
+  .fnamebar button { padding: 2px 8px; font-size: 12px; }
   .stripbar {
     display: flex;
     align-items: center;
@@ -166,6 +170,37 @@
     background: #1b1b1b;
     text-align: center;
   }
+  .modal {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, .6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+  }
+  .modal.hidden { display: none; }
+  .modal .box {
+    background: #2b2b2b;
+    border: 1px solid #555;
+    border-radius: 8px;
+    padding: 20px;
+    max-width: 460px;
+    width: 90%;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, .6);
+  }
+  .modal h3 { font-size: 15px; margin-bottom: 8px; }
+  .modal p { font-size: 13px; color: #bbb; margin-bottom: 6px; word-break: break-all; }
+  .modal p.warn { color: #ffb3a7; }
+  .modal .btns {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .modal .btns button { text-align: left; padding: 9px 12px; }
+  .modal .btns button.cancel { justify-content: center; background: transparent; border-color: transparent; color: #999; }
+  .modal .btns button:disabled { opacity: .35; cursor: not-allowed; }
 </style>
 </head>
 <body>
@@ -187,7 +222,11 @@
       <div class="transformer" id="tfL"><img id="imgL" alt=""></div>
       <div class="placeholder" id="phL">Cliquez sur « Dossier gauche… »<br>ou glissez-déposez un dossier ici</div>
     </div>
-    <div class="fnamebar"><span class="fname" id="nameL">—</span><span class="meta"><span id="dateL"></span><span class="sep"></span><span id="sizeL"></span></span></div>
+    <div class="fnamebar">
+      <span class="fname" id="nameL">—</span>
+      <span class="meta"><span id="dateL"></span><span class="sep"></span><span id="sizeL"></span></span>
+      <button class="danger" id="delL" title="Supprimer la photo affichée (choix du mode)">🗑 Supprimer</button>
+    </div>
     <div class="stripbar"><span class="dirname" id="dirL">Aucun dossier</span><span class="cnt" id="cntL">0 image</span></div>
     <div class="strip" id="stripL"><span class="empty">—</span></div>
   </section>
@@ -197,22 +236,41 @@
       <div class="transformer" id="tfR"><img id="imgR" alt=""></div>
       <div class="placeholder" id="phR">Cliquez sur « Dossier droit… »<br>ou glissez-déposez un dossier ici</div>
     </div>
-    <div class="fnamebar"><span class="fname" id="nameR">—</span><span class="meta"><span id="dateR"></span><span class="sep"></span><span id="sizeR"></span></span></div>
+    <div class="fnamebar">
+      <span class="fname" id="nameR">—</span>
+      <span class="meta"><span id="dateR"></span><span class="sep"></span><span id="sizeR"></span></span>
+      <button class="danger" id="delR" title="Supprimer la photo affichée (choix du mode)">🗑 Supprimer</button>
+    </div>
     <div class="stripbar"><span class="dirname" id="dirR">Aucun dossier</span><span class="cnt" id="cntR">0 image</span></div>
     <div class="strip" id="stripR"><span class="empty">—</span></div>
   </section>
 </main>
 <div class="hint" title="Cliquez sur une miniature pour l'afficher (à vous de faire la correspondance)">Cliquez sur une miniature pour l'afficher &nbsp;•&nbsp; Flèches ← → : avancer les deux vues &nbsp;•&nbsp; Maj + flèches : gauche seule &nbsp;•&nbsp; Ctrl + flèches : droite seule &nbsp;•&nbsp; Molette : zoom &nbsp;•&nbsp; 0 : ajuster</div>
 
+<div class="modal hidden" id="modal">
+  <div class="box">
+    <h3>Supprimer la photo ?</h3>
+    <p id="modalFile"></p>
+    <p class="warn" id="modalWarn"></p>
+    <div class="btns">
+      <button id="mTrash">📦 Déplacer vers le sous-dossier « _corbeille »</button>
+      <button id="mPerm">🗑 Supprimer définitivement du disque (irréversible)</button>
+      <button id="mList">👁 Retirer de la liste affichée uniquement</button>
+      <button class="cancel" id="mCancel">Annuler</button>
+    </div>
+  </div>
+</div>
+
 <script>
 "use strict";
 
 const IMG_RE = /\.(jpe?g|png|gif|bmp|webp|avif|svg)$/i;
 const MIN_ZOOM = 0.05, MAX_ZOOM = 40;
+const TRASH_DIR = "_corbeille";
 
 const folders = {
-  L: { files: [], urls: [], name: "", sel: -1 },
-  R: { files: [], urls: [], name: "", sel: -1 },
+  L: { files: [], urls: [], handles: [], parents: [], name: "", sel: -1, writable: false },
+  R: { files: [], urls: [], handles: [], parents: [], name: "", sel: -1, writable: false },
 };
 
 const viewL = { zoom: 1, ox: 0, oy: 0 };
@@ -230,22 +288,30 @@ const els = {
   nameL: $("nameL"), nameR: $("nameR"),
   dateL: $("dateL"), dateR: $("dateR"),
   sizeL: $("sizeL"), sizeR: $("sizeR"),
+  delL: $("delL"), delR: $("delR"),
   dirL: $("dirL"), dirR: $("dirR"),
   cntL: $("cntL"), cntR: $("cntR"),
   stripL: $("stripL"), stripR: $("stripR"),
+  modal: $("modal"), modalFile: $("modalFile"), modalWarn: $("modalWarn"),
+  mTrash: $("mTrash"), mPerm: $("mPerm"), mList: $("mList"), mCancel: $("mCancel"),
 };
 
 function sortFiles(files) {
   return files.sort((a, b) => a.name.localeCompare(b.name, "fr", { numeric: true, sensitivity: "base" }));
 }
 
-function loadFolder(side, files, dirName) {
+function loadFolder(side, files, handles, parents, dirName, writable) {
   const f = folders[side];
   for (const u of f.urls) URL.revokeObjectURL(u);
-  f.files = sortFiles(files);
+  const order = files.map((file, i) => i)
+    .sort((a, b) => files[a].name.localeCompare(files[b].name, "fr", { numeric: true, sensitivity: "base" }));
+  f.files = order.map(i => files[i]);
+  f.handles = handles ? order.map(i => handles[i]) : [];
+  f.parents = parents ? order.map(i => parents[i]) : [];
   f.urls = f.files.map(file => URL.createObjectURL(file));
   f.name = dirName;
   f.sel = -1;
+  f.writable = writable;
   buildStrip(side);
   setView(side, { zoom: 1, ox: 0, oy: 0 });
   renderViewer(side);
@@ -273,7 +339,7 @@ function buildStrip(side) {
     fig.addEventListener("click", () => selectImage(side, i));
     strip.appendChild(fig);
   });
-  els["dir" + side].textContent = f.name || "Aucun dossier";
+  els["dir" + side].textContent = (f.name || "Aucun dossier") + (f.writable ? "" : "  (lecture seule)");
   els["cnt" + side].textContent = `${f.files.length} image${f.files.length > 1 ? "s" : ""}`;
 }
 
@@ -308,9 +374,9 @@ function renderViewer(side) {
   const ph = els["ph" + side];
   const name = els["name" + side];
   const strip = els["strip" + side];
-  for (const t of strip.children) t.classList.remove("sel");
   const meta = els["date" + side];
   const size = els["size" + side];
+  for (const t of strip.children) t.classList.remove("sel");
   if (f.sel >= 0) {
     const file = f.files[f.sel];
     img.src = f.urls[f.sel];
@@ -327,6 +393,7 @@ function renderViewer(side) {
     meta.textContent = "";
     size.textContent = "";
   }
+  els["del" + side].disabled = f.sel < 0;
 }
 
 function step(side, delta) {
@@ -353,23 +420,60 @@ function zoomStep(factor) {
   setView("L", { zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, viewL.zoom * factor)) });
 }
 
+/* ---------- Chargement des dossiers ---------- */
+
 async function pickFolder(side) {
+  if (window.showDirectoryPicker) {
+    try {
+      const dir = await window.showDirectoryPicker({ mode: "readwrite" });
+      const entries = [];
+      await collectHandles(dir, entries, 0);
+      const files = [];
+      const handles = [], parents = [];
+      for (const e of entries) {
+        try {
+          files.push(await e.handle.getFile());
+          handles.push(e.handle);
+          parents.push(e.parent);
+        } catch (err) { /* fichier illisible : ignoré */ }
+      }
+      loadFolder(side, files, handles, parents, dir.name, true);
+      return;
+    } catch (err) {
+      if (err && err.name === "AbortError") return; // annulé par l'utilisateur
+      // sinon : retomber sur le sélecteur classique
+    }
+  }
+  pickFolderLegacy(side);
+}
+
+async function collectHandles(dir, out, depth) {
+  for await (const entry of dir.values()) {
+    if (entry.kind === "file" && IMG_RE.test(entry.name)) {
+      out.push({ handle: entry, parent: dir });
+    } else if (entry.kind === "directory" && depth < 6) {
+      await collectHandles(entry, out, depth + 1);
+    }
+  }
+}
+
+function pickFolderLegacy(side) {
   const input = document.createElement("input");
   input.type = "file";
   input.webkitdirectory = true;
   input.multiple = true;
   input.addEventListener("change", () => {
     if (!input.files.length) return;
-    const files = [...input.files].filter(f => IMG_RE.test(f.name));
+    const files = sortFiles([...input.files].filter(f => IMG_RE.test(f.name)));
     const first = input.files[0];
     const rel = first.webkitRelativePath || first.name;
     const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "dossier";
-    loadFolder(side, files, dir);
+    loadFolder(side, files, null, null, dir, false);
   });
   input.click();
 }
 
-function setupDragDrop(side) {
+async function setupDragDrop(side) {
   const wrap = els["wrap" + side];
   wrap.addEventListener("dragover", e => { e.preventDefault(); wrap.classList.add("drop"); });
   wrap.addEventListener("dragleave", () => wrap.classList.remove("drop"));
@@ -400,9 +504,102 @@ function setupDragDrop(side) {
       }
     }
     for (const en of entries) await walk(en, 0);
-    loadFolder(side, files, dirName);
+    // glisser-déposer : accès disque en écriture non garanti → lecture seule
+    loadFolder(side, files, null, null, dirName, false);
   });
 }
+
+/* ---------- Suppression ---------- */
+
+let pendingDelete = null;
+
+function askDelete(side) {
+  const f = folders[side];
+  if (f.sel < 0) return;
+  pendingDelete = side;
+  const file = f.files[f.sel];
+  els.modalFile.textContent = `${file.name} — ${fmtDate(file.lastModified)} • ${fmtSize(file.size)}`;
+  if (!f.writable) {
+    els.mPerm.disabled = true;
+    els.mTrash.disabled = true;
+    els.modalWarn.textContent =
+      "Ce dossier a été ouvert sans autorisation d'écriture : seule la commande « Retirer de la liste » est disponible. " +
+      "Réouvrez le dossier avec le bouton 📁 pour autoriser la suppression sur le disque.";
+  } else {
+    els.mPerm.disabled = false;
+    els.mTrash.disabled = false;
+    els.modalWarn.textContent =
+      "Astuce : préférez « _corbeille » — rien n'est perdu et vous pourrez vider le sous-dossier plus tard. " +
+      "La suppression définitive ne passe PAS par la corbeille Windows.";
+  }
+  els.modal.classList.remove("hidden");
+}
+
+async function ensurePermission(handle) {
+  let perm = await handle.queryPermission({ mode: "readwrite" });
+  if (perm !== "granted") perm = await handle.requestPermission({ mode: "readwrite" });
+  return perm === "granted";
+}
+
+async function doDelete(kind) {
+  const side = pendingDelete;
+  const f = folders[side];
+  const i = f.sel;
+  if (side === null || i < 0) { closeModal(); return; }
+  const file = f.files[i];
+
+  if (kind === "perm" || kind === "trash") {
+    if (!f.writable) { closeModal(); return; }
+    const handle = f.handles[i];
+    const parent = f.parents[i];
+    try {
+      if (!(await ensurePermission(handle))) {
+        throw new Error("autorisation refusée");
+      }
+      if (kind === "trash") {
+        const trash = await parent.getDirectoryHandle(TRASH_DIR, { create: true });
+        const dest = await trash.getFileHandle(file.name, { create: true });
+        const w = await dest.createWritable();
+        try {
+          await file.stream().pipeTo(w);
+        } finally {
+          try { await w.abort(); } catch (e) { /* déjà fermé */ }
+        }
+      }
+      if (typeof handle.remove === "function") {
+        await handle.remove();
+      } else {
+        await parent.removeEntry(file.name);
+      }
+    } catch (err) {
+      alert("Opération sur le disque impossible : " + (err && err.message ? err.message : err) +
+        "\nLe fichier est seulement retiré de la liste affichée.");
+    }
+  }
+
+  removeFromList(side, i);
+  closeModal();
+}
+
+function removeFromList(side, i) {
+  const f = folders[side];
+  URL.revokeObjectURL(f.urls[i]);
+  f.files.splice(i, 1);
+  f.urls.splice(i, 1);
+  if (f.handles.length) f.handles.splice(i, 1);
+  if (f.parents.length) f.parents.splice(i, 1);
+  f.sel = -1;
+  buildStrip(side);
+  if (f.files.length) selectImage(side, Math.min(i, f.files.length - 1));
+  else renderViewer(side);
+}
+
+function closeModal() {
+  els.modal.classList.add("hidden");
+  pendingDelete = null;
+}
+
+/* ---------- Zoom / déplacement ---------- */
 
 function setupPanZoom(side) {
   const wrap = els["wrap" + side];
@@ -444,15 +641,26 @@ function setupPanZoom(side) {
   wrap.addEventListener("dblclick", () => setView(side, { zoom: 1, ox: 0, oy: 0 }));
 }
 
+/* ---------- Événements ---------- */
+
 els.pickL.addEventListener("click", () => pickFolder("L"));
 els.pickR.addEventListener("click", () => pickFolder("R"));
 els.sync.addEventListener("change", () => setView("L", {}));
 els.zoomIn.addEventListener("click", () => zoomStep(1.25));
 els.zoomOut.addEventListener("click", () => zoomStep(1 / 1.25));
 els.fit.addEventListener("click", () => setView("L", { zoom: 1, ox: 0, oy: 0 }));
+els.delL.addEventListener("click", () => askDelete("L"));
+els.delR.addEventListener("click", () => askDelete("R"));
+
+els.mTrash.addEventListener("click", () => doDelete("trash"));
+els.mPerm.addEventListener("click", () => doDelete("perm"));
+els.mList.addEventListener("click", () => doDelete("list"));
+els.mCancel.addEventListener("click", closeModal);
+els.modal.addEventListener("click", e => { if (e.target === els.modal) closeModal(); });
 
 document.addEventListener("keydown", e => {
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if (e.key === "Escape") { closeModal(); return; }
   if (e.key === "ArrowRight") {
     e.preventDefault();
     if (e.shiftKey) step("L", 1);
